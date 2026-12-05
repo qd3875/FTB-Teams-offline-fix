@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [26.1.2.6]
+
+### Fixed
+* Fixed the teams GUI not being usable when the server runs in offline mode
+  * the client looked itself up by the authenticated account UUID, which never matches the UUID an
+    offline-mode server derives from the player name, so the client couldn't find itself in the
+    known players list and the GUI was left showing the "missing data" button
+  * the client now also matches the UUID the server assigned to it, the offline-mode UUID computed
+    from the player name, and (as a last resort) the player name itself
+  * presence updates for the local player are now applied too, so the client correctly knows that
+    it is online
+
 ## [26.1.2.5]
 
 ### Added

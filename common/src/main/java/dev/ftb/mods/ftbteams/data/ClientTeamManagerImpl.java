@@ -11,6 +11,7 @@ import dev.ftb.mods.ftbteams.client.gui.MyTeamScreen;
 import it.unimi.dsi.fastutil.booleans.BooleanConsumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.User;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -46,6 +47,7 @@ public class ClientTeamManagerImpl implements ClientTeamManager {
 	private boolean valid;
 	private ClientTeam selfTeam = ClientTeam.NONE;
 	private KnownClientPlayer selfKnownPlayer = KnownClientPlayer.NONE;
+	private @Nullable UUID selfKnownPlayerId = null;
 
 	public static ClientTeamManagerImpl getInstance() {
 		return instance;
@@ -175,6 +177,7 @@ public class ClientTeamManagerImpl implements ClientTeamManager {
 		knownPlayers.clear();
 		selfTeam = ClientTeam.NONE;
 		selfKnownPlayer = KnownClientPlayer.NONE;
+		selfKnownPlayerId = null;
 		valid = false;
 	}
 
@@ -208,11 +211,40 @@ public class ClientTeamManagerImpl implements ClientTeamManager {
 
 	private void initSelfDetails(UUID selfTeamID) {
 		selfTeam = teamMap.getOrDefault(selfTeamID, ClientTeam.NONE);
-		UUID userId = Minecraft.getInstance().getUser().getProfileId();
-		selfKnownPlayer = knownPlayers.getOrDefault(userId, KnownClientPlayer.NONE);
-		if (selfKnownPlayer == KnownClientPlayer.NONE) {
+
+		KnownClientPlayer found = KnownClientPlayer.NONE;
+
+		// the server knows us by one of these UUIDs
+		for (UUID candidate : selfUuidCandidates()) {
+			KnownClientPlayer player = knownPlayers.get(candidate);
+			if (player != null) {
+				found = player;
+				break;
+			}
+		}
+
+		if (found == KnownClientPlayer.NONE) {
+			// last resort: match on the player's name, in case the server uses a UUID we can't compute
+			String name = localPlayerName();
+			if (name != null) {
+				for (KnownClientPlayer player : knownPlayers.values()) {
+					if (name.equalsIgnoreCase(player.name())) {
+						found = player;
+						break;
+					}
+				}
+			}
+		}
+
+		if (found != KnownClientPlayer.NONE) {
+			// don't lose a known-online state if an older (offline) entry was synced
+			selfKnownPlayer = (selfKnownPlayer.online() && !found.online()) ?
+					new KnownClientPlayer(true, found.teamId(), found.profile()) :
+					found;
+			selfKnownPlayerId = found.id();
+		} else if (selfKnownPlayer == KnownClientPlayer.NONE) {
 			FTBTeams.LOGGER.error("Local player id {} was not found in the known players list [{}]! FTB Teams will not be able to function correctly!",
-					userId, String.join(",", knownPlayers.keySet().stream().map(UUID::toString).toList()));
+					localPlayerName(), String.join(",", knownPlayers.keySet().stream().map(UUID::toString).toList()));
 		}
 	}
 
@@ -221,11 +253,82 @@ public class ClientTeamManagerImpl implements ClientTeamManager {
 		KnownClientPlayer toUpdate = existing.updateFrom(newPlayer);
 
 		knownPlayers.put(toUpdate.id(), newPlayer);
-		if (toUpdate.id().equals(Minecraft.getInstance().getUser().getProfileId())) {
+		if (isSelfPlayer(newPlayer)) {
 			selfKnownPlayer = newPlayer;
+			selfKnownPlayerId = newPlayer.id();
 		}
 
         FTBTeams.LOGGER.debug("Updated presence of {}", newPlayer.name());
+	}
+
+	/// Is the given known player the local player?
+	///
+	/// The server may know us by a different UUID than the client-side account does (e.g. on
+	/// offline-mode servers), so this can't be a plain UUID comparison.
+	///
+	/// @param player the player to check
+	/// @return true if the player is the local player
+	private boolean isSelfPlayer(KnownClientPlayer player) {
+		if (selfKnownPlayerId != null && player.id().equals(selfKnownPlayerId)) {
+			return true;
+		}
+
+		for (UUID candidate : selfUuidCandidates()) {
+			if (player.id().equals(candidate)) {
+				return true;
+			}
+		}
+
+		String name = localPlayerName();
+		return name != null && player.name() != null && name.equalsIgnoreCase(player.name());
+	}
+
+	/// The name of the local player, as known by the client-side account.
+	///
+	/// @return the local player's name, or null if it isn't known
+	@Nullable
+	private static String localPlayerName() {
+		User user = Minecraft.getInstance().getUser();
+		return user == null ? null : user.getName();
+	}
+
+	/// All UUIDs the local player may be known by on the server, in order of preference.
+	///
+	/// A server running in offline mode derives the player's UUID from their name instead of using
+	/// the authenticated account UUID, so looking the local player up by the account UUID alone
+	/// fails there - leaving the client unable to find itself in the known players list, and so
+	/// unable to use the teams GUI.
+	///
+	/// @return the candidate UUIDs for the local player
+	private static List<UUID> selfUuidCandidates() {
+		List<UUID> candidates = new ArrayList<>();
+
+		Minecraft mc = Minecraft.getInstance();
+
+		// the UUID the server actually assigned to us - this is authoritative
+		if (mc.player != null) {
+			candidates.add(mc.player.getUUID());
+		}
+		if (mc.getConnection() != null) {
+			GameProfile profile = mc.getConnection().getLocalGameProfile();
+			if (profile != null && profile.id() != null) {
+				candidates.add(profile.id());
+			}
+		}
+
+		// the authenticated account UUID (correct on online-mode servers)
+		User user = mc.getUser();
+		if (user != null && user.getProfileId() != null) {
+			candidates.add(user.getProfileId());
+		}
+
+		// the UUID an offline-mode server would compute from our name
+		String name = localPlayerName();
+		if (name != null && !name.isEmpty()) {
+			candidates.add(UUIDUtil.createOfflinePlayerUUID(name));
+		}
+
+		return candidates;
 	}
 
 	private KnownClientPlayer updateFrom(UUID id, KnownClientPlayer other) {
