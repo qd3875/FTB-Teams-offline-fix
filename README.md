@@ -28,6 +28,10 @@ This repository is built with GitHub Actions - see `.github/workflows/build.yml`
 produces `fabric/build/libs/ftb-teams-fabric-<version>.jar` and
 `neoforge/build/libs/ftb-teams-neoforge-<version>.jar` as downloadable workflow artifacts.
 
+> This is a fork, and GitHub does not run workflows on `push` events inside forks. Trigger the
+> builds from the **Actions** tab ("Run workflow") instead: `Java CI - Build` for a plain build, and
+> `Java CI - Build Release` with the version tag selected (e.g. `v26.1.2.6`) to publish a release.
+
 To build locally instead, use JDK 25 and run:
 
 ```bash
